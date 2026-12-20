@@ -10,7 +10,13 @@ The current `poolup_cli.exe` and browser build are playable prototypes. They loa
 
 The Windows build and all seven C++ test suites pass. The WebAssembly target builds and the resulting module loads in Node. The browser quick start uses the WebAssembly files checked into the repository.
 
-## Try the Browser Build
+## Play in the Browser
+
+**[Open the game page](https://luizluan.github.io/Pool-Up-Decompilation/)**
+
+The page hosts only the engine. Download the game ZIP from the page's link (the [Internet Archive item](https://archive.org/details/PoolmUp_1020)), choose it in the file picker and click **Start Game**. The ZIP holds the game's media and executable, so the original cursors work. The browser processes the file locally and keeps a copy in its own storage, so the next visit starts at once.
+
+## Try the Browser Build Locally
 
 From the repository root, start a local HTTP server with Python.
 
