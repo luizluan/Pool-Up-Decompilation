@@ -29,12 +29,11 @@
   body.playing:not(.side) #panel { display: none; }
   canvas {
     background: #14502a;
-    border: 2px solid #444;
+    border: 0;
     image-rendering: pixelated;
     outline: none;
     touch-action: none;
   }
-  canvas:focus { border-color: #6c6; }
   /* Display filters: presentation only, the 640x480 framebuffer is untouched. */
   #stage { position: relative; line-height: 0; }
   body.smooth canvas { image-rendering: auto; }
