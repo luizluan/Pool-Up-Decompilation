@@ -1,0 +1,35 @@
+# Original game and reference materials: do not redistribute in repository
+/Pool 'm Up/
+/_analysis/
+/_extracted/
+/_tools/
+/input/
+/inputs/
+/imported/
+
+# User-provided packages and installers
+*.zip
+*.exe
+*.msf
+*.cab
+*.iso
+*.img
+
+# Builds and outputs generated
+/build/
+/build-wasm/
+/out/
+/dist/
+/web/dist/
+/CMakeUserPresets.json
+
+# Local copy of the game packaged by build WASM (unversioned)
+/web/PoolEmUp.MSF
+
+# IDEs and caches
+.vs/
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+.venv/

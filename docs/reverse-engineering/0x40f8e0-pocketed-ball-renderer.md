@@ -1,0 +1,18 @@
+# Pocket transition in ball rendering at 0x40f8e0
+
+Address: `0x40f8e0` (routine body identified by x86 disassembly; Ghidra pseudocode is unavailable)
+New name: `update_ball_renderers` (provisional)
+Category: game / rendering
+Original signature: `void __thiscall FUN_0040f8e0(void *table)` inferred from ECX use and the loop over table state.
+Callees and callers: Calls `0x401650` to refresh the ball sprite orientation, `0x41a440` to find widgets by id, `0x41a340` to reparent widgets, and `0x41b7b0` to remove widgets. The function's caller is not established here.
+Globals, assets, and strings: Pocket widget id `0x3074`; per-ball widget ids `0x3021+n` (shadow), `0x303b+n` (ball), and `0x3055+n` (highlight).
+Identified types and offsets: Table object `+0x6c` points to a collection with an iteration bound at `+0x54`. A ball's pocket field is `+0xb4`. Exact declared types remain provisional.
+Observed behavior: For each ball, the function looks up the shadow, ball and highlight widgets by those ids and calls `0x401650` on the ball sprite. It saves the ball's old `+0xb4` value before that call. The x86 branch at `0x40f9fd` continues only when the new pocket value is positive and differs from the saved value. On that transition it finds widget `0x3074` and reparents the ball widget under it via `0x41a340`. It then scans the ball widgets for matching pocket values and reparents matching ball widgets under the transitioned ball. Finally it removes that ball's shadow and highlight widgets with `0x41b7b0`.
+Uncertainties and warnings: The branch does not directly set a visibility flag on the ball sprite. `0x419600` calls the widget vtable slot `+0x6c`; for bitmap widgets this is `0x402020`, which returns true when the bitmap resource exists. `0x419600` then invokes the host draw method for the widget image and returns before its child traversal. `0x3074` is constructed as a bitmap widget by `0x40f4d0` through `0x41af70`, so a ball reparented under it is skipped by the normal child-draw traversal. This recovers the original hide mechanism statically; a running-original frame comparison remains pending. Behavior when widget `0x3074` is missing is not covered by the same reparent path. The Ghidra export does not contain a body for this routine.
+Comparable inputs and initial state: A live original table with a ball whose `+0xb4` changes from zero to a positive pocket id; capture the logical frame before and after the transition.
+Reference evidence and expected result: x86 disassembly of `Pool 'm Up.exe` at `0x40f8e0` through `0x40faad`, plus pseudocode at `0x41a340`, `0x41a440` and `0x41b7b0`. Expected state changes: ball is reparented to bitmap widget `0x3074`; matching pocketed balls are nested under it; its shadow/highlight widgets are removed. The `0x419600` bitmap branch returns before drawing children, so the ball is omitted from the normal render traversal.
+C++ symbol and test: `GameCoreStub::render_table` in `src/core/game/game_core_stub.cpp` omits balls with positive pocket values, the host equivalent of the recovered bitmap-parent child skip. No dedicated test was added; the behavior still needs original-reference comparison.
+Windows comparison result: Not run.
+Browser comparison result: Not run.
+Open differences or unexamined branches: Multiple balls sharing a pocket and their exact nesting order; repeated update behavior after reparenting; missing pocket widget; comparison against the original.
+Status: under analysis; pocket transition and static hide path recovered from x86, visual parity not verified.

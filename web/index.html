@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pool 'm Up — C++ / WebAssembly Port</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #1a1a1a;
+    color: #eee;
+    font-family: system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 0;
+  }
+  /* Once the game runs only the canvas stays, scaled to the largest 4:3 size. */
+  #panel { display: flex; flex-direction: column; align-items: center; }
+  /* Window wider than 4:3: the file controls sit in the empty space on the right. */
+  body.side #panel {
+    position: fixed; right: 0; top: 0; bottom: 0;
+    justify-content: center; padding: 0 0.5rem;
+  }
+  body.side #controls { flex-direction: column; }
+  /* Otherwise they are hidden once the game runs. */
+  body.playing:not(.side) #panel { display: none; }
+  canvas {
+    background: #14502a;
+    border: 2px solid #444;
+    image-rendering: pixelated;
+    outline: none;
+    touch-action: none;
+  }
+  canvas:focus { border-color: #6c6; }
+  /* Display filters: presentation only, the 640x480 framebuffer is untouched. */
+  #stage { position: relative; line-height: 0; }
+  body.smooth canvas { image-rendering: auto; }
+  body.crt #stage::after {
+    content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 3;
+    background:
+      repeating-linear-gradient(to bottom, rgba(0,0,0,0.28) 0,
+        rgba(0,0,0,0.28) calc(var(--px, 2px) * 0.5), transparent calc(var(--px, 2px) * 0.5),
+        transparent var(--px, 2px)),
+      radial-gradient(ellipse at center, transparent 62%, rgba(0,0,0,0.38) 100%);
+  }
+  body.vivid canvas { filter: contrast(1.12) saturate(1.3) brightness(1.03); }
+  body.mono canvas { filter: grayscale(1) contrast(1.1); }
+  body.vivid.mono canvas { filter: grayscale(1) contrast(1.25); }
+  body.grid #stage::before {
+    content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+    background:
+      repeating-linear-gradient(to right, rgba(0,0,0,0.22) 0, rgba(0,0,0,0.22) 1px, transparent 1px, transparent var(--px, 2px)),
+      repeating-linear-gradient(to bottom, rgba(0,0,0,0.22) 0, rgba(0,0,0,0.22) 1px, transparent 1px, transparent var(--px, 2px));
+  }
+  #glow { display: none; position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; mix-blend-mode: screen; opacity: 0.45; filter: blur(8px) brightness(1.2); }
+  body.bloom #glow { display: block; }
+  #url-row { margin-top: 0.5rem; display: flex; gap: 0.4rem; flex-wrap: wrap; justify-content: center; }
+  #url-row input { padding: 0.4rem; width: 16rem; max-width: 100%; background: #2a2a2a; color: #eee; border: 1px solid #666; border-radius: 4px; }
+  body.side #url-row { flex-direction: column; align-items: stretch; width: 100%; }
+  #options { margin-top: 0.75rem; display: flex; gap: 1rem; font-size: 0.9rem; flex-wrap: wrap; justify-content: center; }
+  #options label { cursor: pointer; }
+  body.side #options { flex-direction: column; gap: 0.4rem; align-items: flex-start; }
+  #controls {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  button {
+    padding: 0.5rem 1rem;
+    font-size: 1rem;
+    cursor: pointer;
+    background: #4a4a4a;
+    color: #eee;
+    border: 1px solid #666;
+    border-radius: 4px;
+  }
+  button:hover { background: #5a5a5a; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  input[type="file"] { color: #eee; }
+  #status {
+    margin-top: 0.5rem;
+    font-size: 0.9rem;
+    color: #aaa;
+    min-height: 1.2rem;
+    text-align: center;
+  }
+  .hint {
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+    color: #888;
+    text-align: center;
+    max-width: 600px;
+  }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="poolup-canvas" width="640" height="480" tabindex="0"></canvas><canvas id="glow" width="160" height="120"></canvas></div>
+
+<div id="panel">
+<div id="options">
+  <label><input type="checkbox" id="opt-smooth"> Smooth scaling</label>
+  <label><input type="checkbox" id="opt-crt"> CRT scanlines</label>
+  <label><input type="checkbox" id="opt-grid"> Pixel grid (LCD)</label>
+  <label><input type="checkbox" id="opt-bloom"> Bloom glow</label>
+  <label><input type="checkbox" id="opt-vivid"> Vivid colors</label>
+  <label><input type="checkbox" id="opt-mono"> Black and white</label>
+</div>
+<div id="controls">
+  <input type="file" id="file-input" accept=".zip,.exe,.msf" multiple>
+  <button id="start-btn" disabled>Start Game</button>
+  <button id="forget-btn" hidden>Forget saved game</button>
+</div>
+<div id="url-row">
+  <input type="url" id="msf-url" placeholder="Or a link to PoolEmUp.MSF (or the ZIP)">
+  <button id="url-btn">Download and play</button>
+</div>
+<div id="status">Waiting for a game file...</div>
+<div class="hint">
+  Select the preinstalled ZIP (containing <code>Media/PoolEmUp.MSF</code>) or
+  <code>PoolEmUp.MSF</code> itself.<br>
+  Optionally add <code>Pool 'm Up.exe</code> too, for the original cursors.<br>
+  The browser processes the package locally and keeps a copy in its own storage
+  (IndexedDB) so the next visit starts at once. No game data is sent to a server.
+</div>
+</div>
+
+<script src="poolup.js"></script>
+<script>
+  const canvas = document.getElementById('poolup-canvas');
+  const panel = document.getElementById('panel');
+  const fileInput = document.getElementById('file-input');
+  const startBtn = document.getElementById('start-btn');
+  const statusEl = document.getElementById('status');
+
+  let wasmReady = false;
+  let gameStarted = false;
+  let selectedFile = null;
+  let selectedExe = null;
+  const forgetBtn = document.getElementById('forget-btn');
+
+  // Saved copy of the player's own files, kept only in this browser.
+  const store = {
+    open() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open('poolup', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('files');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    },
+    async run(mode, fn) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('files', mode);
+        const out = fn(tx.objectStore('files'));
+        tx.oncomplete = () => resolve(out && out.result);
+        tx.onerror = () => reject(tx.error);
+      });
+    },
+    get(key) { return this.run('readonly', (s) => s.get(key)).catch(() => undefined); },
+    put(key, blob) { return this.run('readwrite', (s) => s.put(blob, key)).catch(() => {}); },
+    clear() { return this.run('readwrite', (s) => s.clear()).catch(() => {}); },
+  };
+
+  function setStatus(msg) { statusEl.textContent = msg; }
+
+  // The game is 640x480 (4:3). Show it at the largest size of that aspect
+  // ratio that fits the window. Mouse input already maps through
+  // clientWidth/clientHeight, so scaling needs no input change.
+  function fitCanvas() {
+    const body = document.body;
+    const full = Math.min(window.innerWidth / 640, window.innerHeight / 480);
+    // Empty space beside the centered canvas, per side.
+    const side = (window.innerWidth - 640 * full) / 2;
+    const useSide = side >= 200;
+    body.classList.toggle('side', useSide);
+    let extra = 0;
+    if (!useSide && !body.classList.contains('playing')) {
+      extra = panel.offsetHeight;
+    }
+    if (useSide) panel.style.width = Math.floor(side) + 'px';
+    else panel.style.width = '';
+    const availH = Math.max(120, window.innerHeight - extra);
+    const scale = Math.min(window.innerWidth / 640, availH / 480);
+    document.documentElement.style.setProperty('--px', (2 * scale) + 'px');
+    canvas.style.width = Math.floor(640 * scale) + 'px';
+    canvas.style.height = Math.floor(480 * scale) + 'px';
+  }
+  for (const [id, cls] of [['opt-smooth', 'smooth'], ['opt-crt', 'crt'], ['opt-grid', 'grid'],
+                           ['opt-bloom', 'bloom'], ['opt-vivid', 'vivid'], ['opt-mono', 'mono']]) {
+    const box = document.getElementById(id);
+    // First visit: only smooth scaling is on. A saved choice wins afterwards.
+    const saved = localStorage.getItem('poolup.' + cls);
+    box.checked = saved === null ? cls === 'smooth' : saved === '1';
+    document.body.classList.toggle(cls, box.checked);
+    box.addEventListener('change', () => {
+      document.body.classList.toggle(cls, box.checked);
+      localStorage.setItem('poolup.' + cls, box.checked ? '1' : '0');
+      canvas.focus();
+    });
+  }
+  // Bloom: a small blurred copy of the frame, blended on top with 'screen'.
+  const glow = document.getElementById('glow');
+  const glowCtx = glow.getContext('2d');
+  function glowFrame() {
+    if (document.body.classList.contains('bloom')) {
+      glowCtx.drawImage(canvas, 0, 0, glow.width, glow.height);
+    }
+    requestAnimationFrame(glowFrame);
+  }
+  requestAnimationFrame(glowFrame);
+  window.addEventListener('resize', fitCanvas);
+  document.addEventListener('fullscreenchange', fitCanvas);
+  fitCanvas();
+
+  function updateStartButton() {
+    startBtn.disabled = !(selectedFile && wasmReady && !gameStarted);
+  }
+
+  // Emscripten defines `Module`. Wait for the runtime to initialize.
+  Module = typeof Module !== 'undefined' ? Module : {};
+
+  async function loadPackageFromBytes(bytes) {
+    const ptr = Module._malloc(bytes.length);
+    Module.HEAPU8.set(bytes, ptr);
+    const result = Module.ccall(
+      'poolup_load_package', 'number', ['number', 'number'],
+      [ptr, bytes.length]);
+    Module._free(ptr);
+    return result;
+  }
+
+  // Optional: Pool 'm Up.exe for the original cursors. It must be supplied
+  // before poolup_load_package starts the game.
+  async function tryBundledExecutable() {
+    try {
+      const resp = await fetch(encodeURI("Pool 'm Up.exe"), { cache: 'no-store' });
+      if (!resp.ok) return;
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      const ptr = Module._malloc(bytes.length);
+      Module.HEAPU8.set(bytes, ptr);
+      Module.ccall('poolup_load_executable', 'number', ['number', 'number'],
+                   [ptr, bytes.length]);
+      Module._free(ptr);
+    } catch (err) {
+      // The game runs with the default arrow.
+    }
+  }
+
+  async function loadExecutableFromBytes(bytes) {
+    const ptr = Module._malloc(bytes.length);
+    Module.HEAPU8.set(bytes, ptr);
+    const r = Module.ccall('poolup_load_executable', 'number', ['number', 'number'],
+                           [ptr, bytes.length]);
+    Module._free(ptr);
+    return r;
+  }
+
+  async function trySavedGame() {
+    try {
+      const pkg = await store.get('package');
+      if (!pkg) return false;
+      const exe = await store.get('executable');
+      if (exe) await loadExecutableFromBytes(new Uint8Array(await exe.arrayBuffer()));
+      if (await loadPackageFromBytes(new Uint8Array(await pkg.arrayBuffer())) !== 0) return false;
+      gameStarted = true;
+      document.body.classList.add('playing');
+      forgetBtn.hidden = false;
+      fitCanvas();
+      setStatus('Game loaded from the copy saved in this browser. N = new game, M = music, S = sound effects, P = pause.');
+      canvas.focus();
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // Download the game file from a link the player supplies (a server that
+  // allows cross-origin requests). The repository and this site never host it.
+  const urlInput = document.getElementById('msf-url');
+  const urlBtn = document.getElementById('url-btn');
+  urlInput.value = new URLSearchParams(location.search).get('msf') ||
+                   localStorage.getItem('poolup.msfUrl') || '';
+
+  async function downloadGame(url) {
+    setStatus('Downloading...');
+    let resp;
+    try {
+      resp = await fetch(url);
+    } catch (err) {
+      setStatus('Download blocked. The other site must allow cross-origin requests (CORS).');
+      return false;
+    }
+    if (!resp.ok) { setStatus('Download failed (HTTP ' + resp.status + ').'); return false; }
+    const total = Number(resp.headers.get('content-length')) || 0;
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      setStatus('Downloading... ' + (got / 1048576).toFixed(1) + (total ? ' / ' + (total / 1048576).toFixed(1) : '') + ' MB');
+    }
+    const blob = new Blob(chunks);
+    if (await loadPackageFromBytes(new Uint8Array(await blob.arrayBuffer())) !== 0) {
+      setStatus('The downloaded file was not accepted as the game package. Check the console.');
+      return false;
+    }
+    await store.put('package', blob);
+    localStorage.setItem('poolup.msfUrl', url);
+    gameStarted = true;
+    document.body.classList.add('playing');
+    forgetBtn.hidden = false;
+    fitCanvas();
+    setStatus('Game downloaded and saved in this browser. N = new game, M = music, S = sound effects, P = pause.');
+    canvas.focus();
+    return true;
+  }
+
+  urlBtn.addEventListener('click', async () => {
+    const url = urlInput.value.trim();
+    if (!url || !wasmReady || gameStarted) return;
+    urlBtn.disabled = true;
+    if (!await downloadGame(url)) urlBtn.disabled = false;
+  });
+
+  forgetBtn.addEventListener('click', async () => {
+    await store.clear();
+    forgetBtn.hidden = true;
+    setStatus('Saved copy removed. Reload the page to choose a file again.');
+  });
+
+  async function tryBundledGame() {
+    // The WASM build can place PoolEmUp.MSF alongside this page.
+    try {
+      await tryBundledExecutable();
+      const resp = await fetch('PoolEmUp.MSF', { cache: 'no-store' });
+      if (!resp.ok) return false;
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      if (await loadPackageFromBytes(bytes) !== 0) return false;
+      gameStarted = true;
+      document.body.classList.add('playing');
+      fitCanvas();
+      setStatus('Game loaded from the bundled package. N = new game, M = music, S = sound effects, P = pause.');
+      canvas.focus();
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  Module.onRuntimeInitialized = async () => {
+    wasmReady = true;
+    if (await tryBundledGame()) {
+      updateStartButton();
+      return;
+    }
+    if (await trySavedGame()) {
+      updateStartButton();
+      return;
+    }
+    // A link in ?msf= (or the last one used) downloads the game on its own.
+    if (new URLSearchParams(location.search).get('msf') && await downloadGame(urlInput.value.trim())) {
+      updateStartButton();
+      return;
+    }
+    setStatus('WASM loaded. Select a game file.');
+    updateStartButton();
+  };
+
+  fileInput.addEventListener('change', (e) => {
+    selectedFile = null;
+    selectedExe = null;
+    for (const f of e.target.files) {
+      if (/\.exe$/i.test(f.name)) selectedExe = f;
+      else selectedFile = f;
+    }
+    const file = selectedFile;
+    if (!file) {
+      setStatus('Select PoolEmUp.MSF or the ZIP that contains it.');
+      updateStartButton();
+      return;
+    }
+    setStatus(`Selected file: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`);
+    updateStartButton();
+  });
+
+  startBtn.addEventListener('click', async () => {
+    if (!selectedFile || !wasmReady || gameStarted) return;
+    startBtn.disabled = true;
+    setStatus('Loading package...');
+
+    try {
+      if (selectedExe) {
+        await loadExecutableFromBytes(new Uint8Array(await selectedExe.arrayBuffer()));
+      }
+      const buffer = new Uint8Array(await selectedFile.arrayBuffer());
+      const ptr = Module._malloc(buffer.length);
+      Module.HEAPU8.set(buffer, ptr);
+
+      const result = Module.ccall(
+        'poolup_load_package', 'number', ['number', 'number'],
+        [ptr, buffer.length]);
+      Module._free(ptr);
+
+      if (result !== 0) {
+        setStatus(`Loading failed (code ${result}). Check the console.`);
+        startBtn.disabled = false;
+        return;
+      }
+
+      gameStarted = true;
+      document.body.classList.add('playing');
+      await store.put('package', selectedFile);
+      if (selectedExe) await store.put('executable', selectedExe);
+      forgetBtn.hidden = false;
+      fitCanvas();
+      setStatus('Game started. N = new game, M = music, S = sound effects, P = pause.');
+      canvas.focus();
+    } catch (err) {
+      console.error(err);
+      setStatus(`Failed to start the game: ${err.message}`);
+      startBtn.disabled = false;
+    }
+  });
+
+  // Browsers keep the AudioContext suspended until a user gesture. The game
+  // starts its music at load, so resume the context on the first click or key.
+  function resumeAudio() {
+    const ctx = window.poolupAudioContext;
+    if (ctx && ctx.state === 'suspended') ctx.resume();
+  }
+  window.addEventListener('pointerdown', resumeAudio);
+  window.addEventListener('keydown', resumeAudio);
+
+  // Forward keyboard input to WASM.
+  const GAME_KEYS = new Set([
+    27, 32, 37, 38, 39, 40, 13,
+    49, 50, 67, 77, 78, 80, 81, 83
+  ]);
+
+  window.addEventListener('keydown', (e) => {
+    if (!gameStarted) return;
+    if (GAME_KEYS.has(e.keyCode)) e.preventDefault();
+    Module.ccall('poolup_key_down', null, ['number'], [e.keyCode]);
+    // Text for the Hall of Fame name field (WM_CHAR in the original).
+    let text = -1;
+    if (e.key === 'Backspace') { text = 8; e.preventDefault(); }
+    else if (e.key === 'Enter') text = 13;
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) text = e.key.charCodeAt(0);
+    if (text >= 0 && text < 256) Module.ccall('poolup_text_input', null, ['number'], [text]);
+  });
+  window.addEventListener('keyup', (e) => {
+    if (!gameStarted) return;
+    if (GAME_KEYS.has(e.keyCode)) e.preventDefault();
+    Module.ccall('poolup_key_up', null, ['number'], [e.keyCode]);
+  });
+
+  let activePointerId = null;
+  const pendingMouseButtons = [];
+
+  function forwardPointerPosition(e) {
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round((e.clientX - rect.left - canvas.clientLeft) * canvas.width / canvas.clientWidth);
+    const y = Math.round((e.clientY - rect.top - canvas.clientTop) * canvas.height / canvas.clientHeight);
+    Module.ccall('poolup_mouse_move', null, ['number', 'number'], [x, y]);
+  }
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!gameStarted || (activePointerId !== null && e.pointerId !== activePointerId)) return;
+    forwardPointerPosition(e);
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!gameStarted || e.button !== 0 || activePointerId !== null) return;
+    e.preventDefault();
+    canvas.focus();
+    canvas.setPointerCapture(e.pointerId);
+    activePointerId = e.pointerId;
+    forwardPointerPosition(e);
+    pendingMouseButtons.push(1);
+  });
+
+  function releasePointer(e) {
+    if (e.pointerId !== activePointerId) return;
+    if (e.type === 'pointerup') forwardPointerPosition(e);
+    activePointerId = null;
+    pendingMouseButtons.push(0);
+  }
+
+  canvas.addEventListener('pointerup', releasePointer);
+  canvas.addEventListener('pointercancel', releasePointer);
+  canvas.addEventListener('lostpointercapture', releasePointer);
+
+  // Animation loop.
+  function frame() {
+    if (gameStarted) {
+      try {
+        // The game samples button state once per frame. Keep quick press/release
+        // events on separate frames so the game sees both transitions.
+        if (pendingMouseButtons.length > 0) {
+          Module.ccall('poolup_mouse_button', null, ['number', 'number'], [0, pendingMouseButtons.shift()]);
+        }
+        Module.ccall('poolup_run_frame', null, [], []);
+      } catch (err) {
+        console.error('Frame error:', err);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>
