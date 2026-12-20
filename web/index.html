@@ -262,11 +262,22 @@
     return r;
   }
 
+  let savedHint = '';
+
   async function trySavedGame() {
     try {
       const pkg = await store.get('package');
       if (!pkg) return false;
       const exe = await store.get('executable');
+      // The original cursors live in the executable. A saved bare MSF without
+      // one would play with the default arrow forever, so ask for the ZIP (or
+      // the exe) again instead of starting silently.
+      const head = new Uint8Array(await pkg.slice(0, 2).arrayBuffer());
+      const isZip = head[0] === 0x50 && head[1] === 0x4b;
+      if (!isZip && !exe) {
+        savedHint = 'The saved copy has no Pool \'m Up.exe, so the original cursors are missing. Choose the game ZIP, or the MSF together with Pool \'m Up.exe.';
+        return false;
+      }
       if (exe) await loadExecutableFromBytes(new Uint8Array(await exe.arrayBuffer()));
       if (await loadPackageFromBytes(new Uint8Array(await pkg.arrayBuffer())) !== 0) return false;
       gameStarted = true;
@@ -361,7 +372,7 @@
       updateStartButton();
       return;
     }
-    setStatus('WASM loaded. Select a game file.');
+    setStatus(savedHint || 'WASM loaded. Select a game file.');
     updateStartButton();
   };
 
