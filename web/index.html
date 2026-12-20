@@ -58,9 +58,8 @@
   #glow { display: none; position: absolute; inset: 0; width: 100%; height: 100%;
     pointer-events: none; mix-blend-mode: screen; opacity: 0.45; filter: blur(8px) brightness(1.2); }
   body.bloom #glow { display: block; }
-  #url-row { margin-top: 0.5rem; display: flex; gap: 0.4rem; flex-wrap: wrap; justify-content: center; }
-  #url-row input { padding: 0.4rem; width: 16rem; max-width: 100%; background: #2a2a2a; color: #eee; border: 1px solid #666; border-radius: 4px; }
-  body.side #url-row { flex-direction: column; align-items: stretch; width: 100%; }
+  #get-game { margin-top: 0.6rem; font-size: 0.85rem; color: #aaa; text-align: center; }
+  #get-game a { color: #8cf; }
   #options { margin-top: 0.75rem; display: flex; gap: 1rem; font-size: 0.9rem; flex-wrap: wrap; justify-content: center; }
   #options label { cursor: pointer; }
   body.side #options { flex-direction: column; gap: 0.4rem; align-items: flex-start; }
@@ -117,9 +116,10 @@
   <button id="start-btn" disabled>Start Game</button>
   <button id="forget-btn" hidden>Forget saved game</button>
 </div>
-<div id="url-row">
-  <input type="url" id="msf-url" placeholder="Or a link to PoolEmUp.MSF (or the ZIP)">
-  <button id="url-btn">Download and play</button>
+<div id="get-game">
+  Need the game file?
+  <a href="https://archive.org/download/PoolmUp_1020/PoolEmUp.zip" download rel="noopener">Download the game ZIP</a>
+  (Internet Archive), then choose it above.
 </div>
 <div id="status">Waiting for a game file...</div>
 <div class="hint">
@@ -282,12 +282,9 @@
     }
   }
 
-  // Download the game file from a link the player supplies (a server that
-  // allows cross-origin requests). The repository and this site never host it.
-  const urlInput = document.getElementById('msf-url');
-  const urlBtn = document.getElementById('url-btn');
-  urlInput.value = new URLSearchParams(location.search).get('msf') ||
-                   localStorage.getItem('poolup.msfUrl') || '';
+  // ?msf=<url> downloads the game file from a server that allows cross-origin
+  // requests. The repository and this site never host it.
+  const msfParam = new URLSearchParams(location.search).get('msf') || '';
 
   async function downloadGame(url) {
     setStatus('Downloading...');
@@ -316,7 +313,6 @@
       return false;
     }
     await store.put('package', blob);
-    localStorage.setItem('poolup.msfUrl', url);
     gameStarted = true;
     document.body.classList.add('playing');
     forgetBtn.hidden = false;
@@ -325,13 +321,6 @@
     canvas.focus();
     return true;
   }
-
-  urlBtn.addEventListener('click', async () => {
-    const url = urlInput.value.trim();
-    if (!url || !wasmReady || gameStarted) return;
-    urlBtn.disabled = true;
-    if (!await downloadGame(url)) urlBtn.disabled = false;
-  });
 
   forgetBtn.addEventListener('click', async () => {
     await store.clear();
@@ -369,7 +358,7 @@
       return;
     }
     // A link in ?msf= (or the last one used) downloads the game on its own.
-    if (new URLSearchParams(location.search).get('msf') && await downloadGame(urlInput.value.trim())) {
+    if (msfParam && await downloadGame(msfParam.trim())) {
       updateStartButton();
       return;
     }
@@ -390,7 +379,9 @@
       updateStartButton();
       return;
     }
-    setStatus(`Selected file: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`);
+    const noCursors = /\.msf$/i.test(file.name) && !selectedExe;
+    setStatus(`Selected file: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)` +
+              (noCursors ? ". The original cursors come from Pool 'm Up.exe: select it too, or use the ZIP." : ''));
     updateStartButton();
   });
 

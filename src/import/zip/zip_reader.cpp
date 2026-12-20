@@ -272,8 +272,7 @@ std::string normalize_zip_path(std::string_view path,
         // 38: external attributes (4)
         // 42: offset of local header (4)
 
-        uint16_t general_purpose_flag = read_le32(data, cd_offset + entries_read * 0 + 8) & 0xFFFFu;
-        // Note: above uses read_le32 but only 2 bytes; it works because it reads 4 and discards high.
+        // Every field is read from this record (cd_base), not from the first one.
         uint16_t compression_method =
             static_cast<uint16_t>(read_le32_impl(reinterpret_cast<const std::byte*>(cd_base + 10)) & 0xFFFFu);
         uint32_t compressed_size =
@@ -290,7 +289,8 @@ std::string normalize_zip_path(std::string_view path,
             read_le32_impl(reinterpret_cast<const std::byte*>(cd_base + 42));
 
         // Read the name of the central directory file.
-        size_t name_offset = cd_offset + entries_read * 0 + 46;
+        const size_t record_offset = static_cast<size_t>(cd_base - data.data());
+        size_t name_offset = record_offset + 46;
         if (name_offset + name_length > data.size()) {
             result.error = ZipError::truncated;
             result.error_message = " Entry name exceeds the end of the file";
@@ -372,6 +372,11 @@ std::string normalize_zip_path(std::string_view path,
 
         // Advance to the next entry in the central directory.
         size_t entry_size = 46 + name_length + extra_length + comment_length_entry;
+        if (entry_size > cd_remaining) {
+            result.error = ZipError::truncated;
+            result.error_message = " Entry exceeds the central directory";
+            return result;
+        }
         cd_base += entry_size;
         cd_remaining -= entry_size;
         entries_read += 1;

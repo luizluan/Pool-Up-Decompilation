@@ -106,6 +106,69 @@ std::vector<std::byte> make_single_entry_zip(std::string_view name,
     return zip;
 }
 
+struct TestEntry {
+    std::string name;
+    std::string contents;
+    std::string extra;  // central directory extra field bytes
+    std::string comment;  // central directory comment bytes
+};
+
+// A stored ZIP with several entries, like the original package (a directory
+// entry first, then files). Every central directory record sits after the
+// previous one, which the single-entry builder cannot exercise.
+std::vector<std::byte> make_multi_entry_zip(const std::vector<TestEntry>& entries) {
+    std::vector<std::byte> zip;
+    auto push16 = [&zip](uint16_t v) {
+        for (int i = 0; i < 2; ++i) zip.push_back(std::byte{static_cast<unsigned char>((v >> (8 * i)) & 0xFF)});
+    };
+    auto push32 = [&zip](uint32_t v) {
+        for (int i = 0; i < 4; ++i) zip.push_back(std::byte{static_cast<unsigned char>((v >> (8 * i)) & 0xFF)});
+    };
+    auto push_str = [&zip](std::string_view s) {
+        for (char c : s) zip.push_back(std::byte{static_cast<unsigned char>(c)});
+    };
+    std::vector<uint32_t> offsets;
+    for (const auto& e : entries) {
+        offsets.push_back(static_cast<uint32_t>(zip.size()));
+        push32(0x04034b50u);
+        push16(20); push16(0); push16(0); push16(0); push16(0);
+        push32(0);
+        push32(static_cast<uint32_t>(e.contents.size()));
+        push32(static_cast<uint32_t>(e.contents.size()));
+        push16(static_cast<uint16_t>(e.name.size()));
+        push16(0);
+        push_str(e.name);
+        push_str(e.contents);
+    }
+    const auto cd_offset = static_cast<uint32_t>(zip.size());
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const auto& e = entries[i];
+        push32(0x02014b50u);
+        push16(20); push16(20); push16(0); push16(0); push16(0); push16(0);
+        push32(0);
+        push32(static_cast<uint32_t>(e.contents.size()));
+        push32(static_cast<uint32_t>(e.contents.size()));
+        push16(static_cast<uint16_t>(e.name.size()));
+        push16(static_cast<uint16_t>(e.extra.size()));
+        push16(static_cast<uint16_t>(e.comment.size()));
+        push16(0); push16(0);
+        push32(0);
+        push32(offsets[i]);
+        push_str(e.name);
+        push_str(e.extra);
+        push_str(e.comment);
+    }
+    const auto cd_size = static_cast<uint32_t>(zip.size()) - cd_offset;
+    push32(0x06054b50u);
+    push16(0); push16(0);
+    push16(static_cast<uint16_t>(entries.size()));
+    push16(static_cast<uint16_t>(entries.size()));
+    push32(cd_size);
+    push32(cd_offset);
+    push16(0);
+    return zip;
+}
+
 } // namespace
 
 int main() {
@@ -159,7 +222,39 @@ int main() {
     {
         // The builder creates only one input; the duplicate mechanism is
         // verified indirectly by the inspector's path_occurrences map.
-        check(true, " duplicate detection mechanism present in the inspector");
+        auto zip = make_multi_entry_zip({{"a.txt", "one", "", ""}, {"a.txt", "two", "", ""}});
+        check(inspect_zip(zip, limits).error == ZipError::duplicate_entry,
+              " duplicate entry names are rejected");
+    }
+
+    // Test 5b: several entries keep their own names and data. Regression: the
+    // inspector read every name from the first central directory record, which
+    // made the preinstalled package (Media/, PoolEmUp.MSF, exe, Readme, Upload/)
+    // fail as a duplicate and the browser refuse the ZIP.
+    {
+        auto zip = make_multi_entry_zip({
+            {"Media/", "", "", ""},
+            {"Media/PoolEmUp.MSF", "MSF-DATA", "", ""},
+            {"Pool 'm Up.exe", "EXE", std::string("\xCA\xFE\x04\x00abcd", 8), ""},
+            {"Readme.txt", "hello", "", "a comment"},
+            {"Upload/LOGO.JPG", "jpg", "", ""},
+        });
+        auto insp = inspect_zip(zip, limits);
+        check(insp.error == ZipError::ok, " multi-entry ZIP is accepted");
+        check(insp.entries.size() == 5, " all five entries are listed");
+        if (insp.entries.size() == 5) {
+            check(insp.entries[0].path == "Media" && insp.entries[0].original_path == "Media/" &&
+                      insp.entries[0].is_directory,
+                  " first entry is the Media/ directory");
+            check(insp.entries[1].path == "Media/PoolEmUp.MSF", " second entry name");
+            check(insp.entries[2].path == "Pool 'm Up.exe", " third entry name (with extra field)");
+            check(insp.entries[3].path == "Readme.txt", " fourth entry name (with comment)");
+            check(insp.entries[4].path == "Upload/LOGO.JPG", " fifth entry name");
+            auto [err, data] = extract_entry(zip, insp, 1);
+            check(err == ZipError::ok &&
+                      std::string(reinterpret_cast<const char*>(data.data()), data.size()) == "MSF-DATA",
+                  " the second entry extracts its own data");
+        }
     }
 
     // Test 6: Safe path with "./" and inverted bar.
